@@ -165,7 +165,7 @@ export function ShareDialog({ bayt, onClose }: { bayt: CardBayt; onClose: () => 
               مشاركة
             </button>
             <button type="button" className="btn" onClick={download} disabled={busy}>
-              حفظ صورةً
+              حفظ الصورة
             </button>
           </div>
         }
@@ -196,7 +196,7 @@ export function ShareDialog({ bayt, onClose }: { bayt: CardBayt; onClose: () => 
               مشاركة
             </button>
             <button type="button" className="btn btn--primary" onClick={download} disabled={busy}>
-              حفظ صورةً
+              حفظ الصورة
             </button>
           </div>
         </div>

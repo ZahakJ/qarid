@@ -64,7 +64,7 @@ const MAX_AUTO_PAGES = 40
 /** The three verse sizes, named once — the toolbar and the sheet share them. */
 const VERSE_SIZES = [
   { value: "sm", label: "صغير" },
-  { value: "md", label: "وسط" },
+  { value: "md", label: "متوسط" },
   { value: "lg", label: "كبير" },
 ] as const
 
@@ -763,8 +763,21 @@ export function PoemView({ id, bayt, read = false }: { id: string; bayt?: number
             onCard={() => runCard(b)}
             duelHref={routeHash({ view: "duel" })}
             onCopy={(e) => {
-              if (e.altKey) {
-                setCopyMenu({ bait: b, x: e.clientX, y: e.clientY })
+              // A phone has no Alt key: there a tap on the copy button opens
+              // the menu (البيت · البيت والشاعر · القصيدة · رابط البيت).
+              if (e.altKey || window.matchMedia?.("(hover: none)").matches) {
+                // kept on screen: a phone's copy button sits near the edge
+                // Anchored to the button, not the pointer: a tap's click can
+                // carry no coordinates. Opens above it when there is room.
+                const el = (e.currentTarget ?? e.target) as Element | null
+                const r = el?.getBoundingClientRect?.()
+                const x = r ? r.left : e.clientX
+                const y = r ? (r.top > 230 ? r.top - 220 : r.bottom + 8) : e.clientY
+                setCopyMenu({
+                  bait: b,
+                  x: Math.max(8, Math.min(x, window.innerWidth - 184)),
+                  y: Math.max(8, Math.min(y, window.innerHeight - 240)),
+                })
                 return
               }
               runCopy("bayt", b)

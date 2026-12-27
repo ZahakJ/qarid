@@ -105,7 +105,8 @@ export function verseDescription(v: { sadr: string; ajuz: string | null }, poet:
 
 /** The og:/twitter: block for one قصيدة, ready to drop before `</head>`. */
 export function poemMetaTags(meta: PoemMeta): string {
-  const title = poemTitle(meta)
+  // A link to one بيت says so in its headline: «البيت 5 · عنوان — قريض».
+  const title = meta.verse ? `البيت ${meta.verse.position} · ${poemTitle(meta)}` : poemTitle(meta)
   const desc = meta.verse ? verseDescription(meta.verse, meta.poet) : poemDescription(meta)
   const tags = [
     ["og:type", "article"],
@@ -129,6 +130,7 @@ export function poemMetaTags(meta: PoemMeta): string {
   // Twitter reads og:* for everything but the card SHAPE, so only the two that
   // have no Open Graph equivalent are spelled twice.
   lines.push(`<meta name="twitter:card" content="${meta.image ? "summary_large_image" : "summary"}" />`)
+  if (meta.image) lines.push(`<meta name="twitter:image" content="${escapeHtml(meta.image)}" />`)
   lines.push(`<meta name="description" content="${escapeHtml(desc)}" />`)
   return lines.join("\n    ")
 }
