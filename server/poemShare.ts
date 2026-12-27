@@ -139,11 +139,11 @@ export function mountPoemShare(app: Hono, db: Db | null, config: Config, shell: 
     if (!m || row === undefined) return c.json({ error: "not_found" }, 404)
     const position = m[2] === undefined ? 1 : Number(m[2])
     if (position > row.n) return c.json({ error: "not_found" }, 404)
-    const key = `${m[1]}\u0000${position}`
+    const key = `${row.publicId}\u0000${position}`
     let png = cache.get(key)
     if (png === undefined) {
       // Cache hits are free; only a render spends tokens.
-      if (!perIp.take(clientKey(c)).ok || !global.take("*").ok) {
+      if (!global.take("*").ok || !perIp.take(clientKey(c)).ok) {
         c.header("Retry-After", "30")
         return c.json({ error: "rate_limited" }, 429)
       }
@@ -200,9 +200,9 @@ export function mountDiwanShare(app: Hono, users: UsersDb | null, config: Config
     lines.push(`<meta name="description" content="${escapeHtml(desc)}" />`)
     // Unlisted means "whoever has the link", not "whoever searches".
     if (album.visibility !== "public") lines.push(`<meta name="robots" content="noindex" />`)
-    let out = shell.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(title)}</title>`)
+    let out = shell.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escapeHtml(title)}</title>`)
     out = out.replace(/\s*<meta\s+name="description"[^>]*>/i, "")
-    return c.html(out.replace(/<\/head>/i, `    ${lines.join("\n    ")}\n  </head>`))
+    return c.html(out.replace(/<\/head>/i, () => `    ${lines.join("\n    ")}\n  </head>`))
   })
 }
 
@@ -220,7 +220,7 @@ export function injectSiteHead(shell: string, publicOrigin: string): string {
   ]
   const lines = tags.map(([p, v]) => `<meta property="${escapeHtml(p)}" content="${escapeHtml(v)}" />`)
   lines.push(`<meta name="twitter:card" content="summary" />`)
-  return shell.replace(/<\/head>/i, `    ${lines.join("\n    ")}\n  </head>`)
+  return shell.replace(/<\/head>/i, () => `    ${lines.join("\n    ")}\n  </head>`)
 }
 
 export { CARD_H, CARD_W }

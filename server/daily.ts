@@ -98,9 +98,9 @@ export function injectDailyHead(html: string, v: DailyVerse, origin: string): st
   lines.push(`<meta name="twitter:image" content="${escapeHtml(image)}" />`)
   lines.push(`<meta name="description" content="${escapeHtml(desc)}" />`)
 
-  let out = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(title)}</title>`)
+  let out = html.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escapeHtml(title)}</title>`)
   out = out.replace(/\s*<meta\s+name="description"[^>]*>/i, "")
-  return out.replace(/<\/head>/i, `    ${lines.join("\n    ")}\n  </head>`)
+  return out.replace(/<\/head>/i, () => `    ${lines.join("\n    ")}\n  </head>`)
 }
 
 /** A small LRU of rendered cards — a card is ~120 KB and a day's never changes. */

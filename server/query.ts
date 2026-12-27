@@ -152,6 +152,8 @@ const aliasStatements = new WeakMap<Db, StatementSync | null>()
  * build) has no aliases.
  */
 export function canonicalPublicId(db: Db, publicId: string): string {
+  // A live id always wins; the alias table is consulted only on a miss.
+  if (db.q("SELECT 1 FROM poems WHERE public_id = ?").get(publicId) !== undefined) return publicId
   let st = aliasStatements.get(db)
   if (st === undefined) {
     try {

@@ -255,6 +255,19 @@ describe.skipIf(!built)("GET /p/:publicId on data/fixture.db", () => {
     expect(res.headers.get("cache-control")).toContain("max-age=")
   })
 
+  it("keeps \$ sequences in corpus or user text literal in the head", async () => {
+    const { injectPoemHead: inject } = await import("./share.ts")
+    const out = inject("<html><head><title>x</title></head><body></body></html>", {
+      heading: "a $' b $& c",
+      isMatla: false,
+      poet: "p",
+      count: 1,
+      url: "https://qarid.example.com/p/1",
+    })
+    expect(out).toContain("a $&#39; b $&amp; c")
+    expect(out.match(/<body>/g)).toHaveLength(1)
+  })
+
   it("answers 404 for a card of nothing", async () => {
     expect((await api.request("/og/p/999999999.png")).status).toBe(404)
     expect((await api.request(`/og/p/${poemId}-99999.png`)).status).toBe(404)
@@ -267,13 +280,12 @@ describe.skipIf(!built)("GET /p/:publicId on data/fixture.db", () => {
       (i) => i.id,
     )
     const headers = { "cf-connecting-ip": "203.0.113.9" }
+    expect(ids.length).toBeGreaterThan(20)
     const statuses: number[] = []
     for (const id of ids) statuses.push((await fresh.request(`/og/p/${id}.png`, { headers })).status)
     expect(statuses.slice(0, 20).every((s) => s === 200)).toBe(true)
-    if (ids.length > 20) {
-      expect(statuses.slice(20)).toContain(429)
-      // the first card is cached, so asking again costs nothing
-      expect((await fresh.request(`/og/p/${ids[0]}.png`, { headers })).status).toBe(200)
-    }
+    expect(statuses.slice(20)).toContain(429)
+    // the first card is cached, so asking again costs nothing
+    expect((await fresh.request(`/og/p/${ids[0]}.png`, { headers })).status).toBe(200)
   })
 })

@@ -588,7 +588,7 @@ describe("clusterGroup", () => {
       [1, body(1, 2, 3, 4, 5, 6)],
       [2, body(1, 2)],
     ])
-    expect(clusterGroup([cand(0, 4), cand(1, 6), cand(2, 2)], bodies)).toEqual([{ at: 1, suffix: "" }])
+    expect(clusterGroup([cand(0, 4), cand(1, 6), cand(2, 2)], bodies)).toEqual([{ at: 1, suffix: "", folded: [0, 2] }])
   })
 
   it("keeps a different قصيدة that only shares the مطلع, under a suffixed key", () => {
@@ -598,8 +598,8 @@ describe("clusterGroup", () => {
       [2, body(1, 7, 8)],
     ])
     expect(clusterGroup([cand(0, 6), cand(1, 4), cand(2, 3)], bodies)).toEqual([
-      { at: 0, suffix: "" },
-      { at: 1, suffix: "#2" },
+      { at: 0, suffix: "", folded: [] },
+      { at: 1, suffix: "#2", folded: [2] },
     ])
   })
 

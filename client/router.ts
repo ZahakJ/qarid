@@ -689,7 +689,7 @@ export function navDepth(): number {
  * is already looking at. An explicit hash on the URL wins — it is the more
  * specific instruction of the two.
  */
-const SHARE_PATH = /^\/p\/([^/]+)(?:\/([1-9]\d{0,5}))?\/?$/
+const SHARE_PATH = /^\/p\/([^/]+)(?:\/([^/]*))?\/?$/
 /** `/diwan/<code>` — a ديوان's shareable address (server/poemShare.ts). */
 const DIWAN_PATH = /^\/diwan\/([^/]+)\/?$/
 /** `/d`, `/d/today`, `/d/<YYYY-MM-DD>` — بيت اليوم's shareable address (server/daily.ts). */
@@ -703,7 +703,8 @@ export function sharePathToHash(pathname: string, hash: string): string | null {
   if (hash) return null
   const m = SHARE_PATH.exec(pathname)
   // `/p/<id>/<n>` is a link to ONE بيت: the قصيدة opens scrolled to it.
-  if (m) return m[2] ? `/#/poem/${m[1]}?bayt=${m[2]}` : `/#/poem/${m[1]}`
+  // A position that is not a plain بيت number opens the قصيدة at its top.
+  if (m) return m[2] && /^[1-9]\d{0,5}$/.test(m[2]) ? `/#/poem/${m[1]}?bayt=${m[2]}` : `/#/poem/${m[1]}`
   const w = DIWAN_PATH.exec(pathname)
   if (w) return `/#/diwan/${w[1]}`
   const d = DAY_PATH.exec(pathname)

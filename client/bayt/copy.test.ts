@@ -114,7 +114,7 @@ describe("formatPoem", () => {
 
 describe("COPY_MODES", () => {
   it("is the alt-click menu of design-ux.md §3, in order", () => {
-    expect(COPY_MODES.map((m) => m.key)).toEqual(["bayt", "bayt-poet", "poem"])
-    expect(COPY_MODES.map((m) => m.label)).toEqual(["البيت", "البيت والشاعر", "القصيدة كاملة"])
+    expect(COPY_MODES.map((m) => m.key)).toEqual(["bayt", "bayt-poet", "poem", "link"])
+    expect(COPY_MODES.map((m) => m.label)).toEqual(["البيت", "البيت والشاعر", "القصيدة كاملة", "رابط البيت"])
   })
 })

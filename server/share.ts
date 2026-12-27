@@ -142,8 +142,8 @@ export function poemMetaTags(meta: PoemMeta): string {
  */
 export function injectPoemHead(html: string, meta: PoemMeta): string {
   const title = escapeHtml(poemTitle(meta))
-  let out = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`)
+  let out = html.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${title}</title>`)
   out = out.replace(/\s*<meta\s+name="description"[^>]*>/i, "")
   const tags = poemMetaTags(meta)
-  return out.replace(/<\/head>/i, `    ${tags}\n  </head>`)
+  return out.replace(/<\/head>/i, () => `    ${tags}\n  </head>`)
 }

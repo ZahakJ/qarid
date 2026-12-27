@@ -383,13 +383,14 @@ export const SAME_POEM_SHARE = 0.5
 export function clusterGroup(
   group: readonly DedupCandidate[],
   bodies: ReadonlyMap<number, Uint32Array>,
-): Array<{ at: number; suffix: string }> {
-  const out: Array<{ at: number; suffix: string }> = []
+): Array<{ at: number; suffix: string; folded: number[] }> {
+  const out: Array<{ at: number; suffix: string; folded: number[] }> = []
   let rest = [...group]
   while (rest.length > 0) {
     const at = pickDedupWinner(rest)
     const w = bodies.get(at)!
-    out.push({ at, suffix: out.length === 0 ? "" : `#${out.length + 1}` })
+    const wSet = new Set(w)
+    const folded: number[] = []
     // Either direction folds: a row mostly inside the winner is a copy of it
     // (or a truncated one), and a row the winner is mostly inside is a longer
     // container of it — the compilation blobs `pickDedupWinner` demotes — and
@@ -397,10 +398,20 @@ export function clusterGroup(
     rest = rest.filter((c) => {
       if (c.at === at) return false
       const b = bodies.get(c.at)!
-      return overlapShare(b, w) < SAME_POEM_SHARE && overlapShare(w, b) < SAME_POEM_SHARE
+      if (overlapInSet(b, wSet) < SAME_POEM_SHARE && overlapShare(w, b) < SAME_POEM_SHARE) return true
+      folded.push(c.at)
+      return false
     })
+    out.push({ at, suffix: out.length === 0 ? "" : `#${out.length + 1}`, folded })
   }
   return out
+}
+
+function overlapInSet(a: Uint32Array, set: ReadonlySet<number>): number {
+  if (a.length === 0) return 1
+  let hit = 0
+  for (const h of a) if (set.has(h)) hit++
+  return hit / a.length
 }
 
 /**

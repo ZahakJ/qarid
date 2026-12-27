@@ -163,8 +163,8 @@ export async function buildDatabase(opts: BuildOptions): Promise<BuildReport> {
     db.exec(SCRATCH_DDL)
 
     const lookups = seedLookups(db)
-    const winners = await runPass0(opts, say)
-    const pass1 = await runPass1(db, opts, lookups, winners, say)
+    const { winners, foldTo } = await runPass0(opts, say)
+    const pass1 = await runPass1(db, opts, lookups, winners, foldTo, say)
     if (pass1.poems !== winners.size) {
       throw new Error(`ingest: pass 1 kept ${pass1.poems} poems for ${winners.size} distinct قصائد`)
     }
@@ -260,7 +260,10 @@ interface Pass1Result {
  * corpus: the whole build is 169 s against 155 s for the same build with a
  * one-number rank.
  */
-async function runPass0(opts: BuildOptions, say: (m: string) => void): Promise<Map<number, string>> {
+async function runPass0(
+  opts: BuildOptions,
+  say: (m: string) => void,
+): Promise<{ winners: Map<number, string>; foldTo: Map<number, string> }> {
   // The whole GROUP, not a running best: `pickDedupWinner`'s compilation rule
   // measures a candidate against the longest بحر-labelled copy of the same
   // مطلع, and that copy can arrive after it. One `DedupCandidate` is five
@@ -286,6 +289,8 @@ async function runPass0(opts: BuildOptions, say: (m: string) => void): Promise<M
   // usually ONE قصيدة; when it holds several that merely share a مطلع
   // (`clusterGroup`), the second and later keep a suffixed key.
   const winners = new Map<number, string>()
+  // ordinal of each row folded away → the key of the قصيدة it was a copy of
+  const foldTo = new Map<number, string>()
   let split = 0
   for (const [key, group] of groups) {
     if (group.length === 1) {
@@ -294,13 +299,16 @@ async function runPass0(opts: BuildOptions, say: (m: string) => void): Promise<M
     }
     const clusters = clusterGroup(group, bodies)
     if (clusters.length > 1) split += clusters.length - 1
-    for (const c of clusters) winners.set(c.at, key + c.suffix)
+    for (const c of clusters) {
+      winners.set(c.at, key + c.suffix)
+      for (const f of c.folded) foldTo.set(f, key + c.suffix)
+    }
   }
   say(
     `pass 0 done: ${(ordinal + 1).toLocaleString("en")} rows, ${groups.size.toLocaleString("en")} distinct مطالع, ` +
       `${winners.size.toLocaleString("en")} قصائد (${split.toLocaleString("en")} split off a shared مطلع)`,
   )
-  return winners
+  return { winners, foldTo }
 }
 
 /** The ids a previous artefact gave its poems, by source url and by dedup key. */
@@ -309,6 +317,8 @@ type KeptIds = {
   byKey: Map<string, number>
   publicOf: Map<number, string>
   urlOf: Map<number, string>
+  /** the old artefact's own aliases, carried forward */
+  aliases: Map<string, string>
   max: number
 }
 
@@ -338,7 +348,14 @@ function loadKeptIds(path: string): KeptIds {
     }
     // A url two old poems shared identifies neither.
     for (const u of dupUrl) byUrl.delete(u)
-    return { byUrl, byKey, publicOf, urlOf, max }
+    const aliases = new Map<string, string>()
+    try {
+      for (const a of old.prepare("SELECT old, new FROM public_id_aliases").all() as Array<{ old: string; new: string }>)
+        aliases.set(a.old, a.new)
+    } catch {
+      // an artefact from before the table existed
+    }
+    return { byUrl, byKey, publicOf, urlOf, aliases, max }
   } finally {
     old.close()
   }
@@ -349,6 +366,7 @@ async function runPass1(
   opts: BuildOptions,
   lookups: Lookups,
   winners: Map<number, string>,
+  foldTo: Map<number, string>,
   say: (m: string) => void,
 ): Promise<Pass1Result> {
   const insPoem = db.prepare(
@@ -462,6 +480,7 @@ async function runPass1(
     // Unreachable now that pass 0 hands out one key per kept row — kept as
     // the safety net that would catch a drift between the two passes' keys.
     if (Number(res.changes) === 0) {
+      if (kept !== null) throw new Error(`ingest: ${publicId} / ${poem.dedupKey} collided on insert`)
       duplicatePoems++
       // A شاعر first met on a duplicate row must not survive as a ghost with
       // zero poems — hand the id back so poet ids stay contiguous.
@@ -472,6 +491,7 @@ async function runPass1(
       return false
     }
     poemId++
+    takenPublic.add(publicId)
 
     votePoet(poet, poem)
     poet.poemCount++
@@ -508,8 +528,13 @@ async function runPass1(
     return true
   }
 
+  // Public ids handed out so far. With `keepIdsFrom`, a kept قصيدة keeps the
+  // old public id even when another copy wins this time, so an aldiwan number
+  // can already be taken by the time its own row arrives; that row then gets
+  // a `q` id rather than colliding.
+  const takenPublic = new Set<string>()
   const publicIdOf = (poem: TransformedPoem, id: number): string =>
-    poem.aldiwanId === null ? `q${id}` : String(poem.aldiwanId)
+    poem.aldiwanId === null || takenPublic.has(String(poem.aldiwanId)) ? `q${id}` : String(poem.aldiwanId)
 
   for (const src of opts.sources) {
     say(`pass 1: ${src}`)
@@ -532,7 +557,8 @@ async function runPass1(
         duplicatePoems++
         // Where this copy went: an old artefact may have served it as a
         // قصيدة of its own, and its link should open the copy that won.
-        if (kept !== null && poem.url !== null) foldedInto.set(poem.url, poem.dedupKey)
+        const into = foldTo.get(ordinal)
+        if (kept !== null && poem.url !== null && into !== undefined) foldedInto.set(poem.url, into)
         continue
       }
       poem.dedupKey = key
@@ -576,7 +602,7 @@ async function runPass1(
     // An old id nothing took: point its public id at whatever قصيدة now holds
     // the same source row — the row itself, or the copy it was folded into —
     // so a link to it opens that.
-    const live = new Set(publicByUrl.values())
+    const live = takenPublic
     const insAlias = db.prepare("INSERT OR IGNORE INTO public_id_aliases (old, new) VALUES (?, ?)")
     let aliased = 0
     begin()
@@ -587,6 +613,12 @@ async function runPass1(
       const target =
         url === undefined ? undefined : (publicByUrl.get(url) ?? (folded === undefined ? undefined : publicByKey.get(folded)))
       if (target !== undefined && Number(insAlias.run(pid, target).changes) > 0) aliased++
+    }
+    // …and every alias the old artefact carried, re-pointed through this
+    // build, so a link aliased once is not lost at the next rebuild.
+    for (const [from, to] of kept.aliases) {
+      if (takenPublic.has(from)) continue
+      if (takenPublic.has(to) && Number(insAlias.run(from, to).changes) > 0) aliased++
     }
     commit()
     say(`pass 1: ${aliased} old public ids aliased to the قصيدة that now holds their source row`)
