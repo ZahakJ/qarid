@@ -26,13 +26,14 @@ export const FIXTURE_OUT = "data/fixture.db"
 const USAGE = `قريض ingest
 
   fetch                       verify (and if necessary download) data/raw/*.parquet
-  build [src...] [out]        build the corpus artefact   (default: ${DEFAULT_SOURCES.join(" ")} → ${DEFAULT_OUT})
+  build [--keep-ids OLD.db] [src...] [out]
+                              build the corpus artefact   (default: ${DEFAULT_SOURCES.join(" ")} → ${DEFAULT_OUT})
   fixture [src] [out]         build the test artefact     (default: ${FIXTURE_SOURCE} → ${FIXTURE_OUT})
   stats [db]                  summarise a built artefact  (default: ${DEFAULT_OUT})
 `
 
 export async function main(argv: readonly string[]): Promise<number> {
-  const [command = "", ...rest] = argv
+  const [command = "", ...rest] = [...argv]
 
   switch (command) {
     case "fetch": {
@@ -42,6 +43,15 @@ export async function main(argv: readonly string[]): Promise<number> {
     }
 
     case "build": {
+      // `--keep-ids OLD.db`: keep the poem ids and public ids an older
+      // artefact gave its قصائد, so links and saved أبيات survive a rebuild.
+      const k = rest.indexOf("--keep-ids")
+      const keepIdsFrom = k === -1 ? undefined : rest[k + 1]
+      if (k !== -1) rest.splice(k, 2)
+      if (keepIdsFrom !== undefined && !fs.existsSync(keepIdsFrom)) {
+        console.error(`ingest: no artefact at ${keepIdsFrom} to keep ids from`)
+        return 1
+      }
       const { sources, out } = splitArgs(rest, DEFAULT_SOURCES, DEFAULT_OUT)
       for (const src of sources) {
         if (!fs.existsSync(src)) {
@@ -49,7 +59,7 @@ export async function main(argv: readonly string[]): Promise<number> {
           return 1
         }
       }
-      const report = await buildDatabase({ sources, out, sourceRevision: SOURCE_REVISION })
+      const report = await buildDatabase({ sources, out, sourceRevision: SOURCE_REVISION, keepIdsFrom })
       console.log(JSON.stringify(report, null, 2))
       return 0
     }

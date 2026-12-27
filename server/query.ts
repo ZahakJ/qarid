@@ -15,6 +15,7 @@
  *    by the number of filter *values*.
  */
 
+import type { StatementSync } from "node:sqlite"
 import type { Context } from "hono"
 import { z } from "zod"
 
@@ -141,8 +142,33 @@ export function poetIdBySlug(db: Db, slug: string): number | null {
   return row === undefined ? null : Number(row.id)
 }
 
+const aliasStatements = new WeakMap<Db, StatementSync | null>()
+
+/**
+ * The public id a قصيدة goes by in THIS artefact. A rebuild with `--keep-ids`
+ * keeps nearly every id; the few it could not keep are listed in
+ * `public_id_aliases` with the قصيدة that now holds their source row, so an
+ * old link still opens. An artefact without the table (the fixture, an older
+ * build) has no aliases.
+ */
+export function canonicalPublicId(db: Db, publicId: string): string {
+  let st = aliasStatements.get(db)
+  if (st === undefined) {
+    try {
+      st = db.q("SELECT new FROM public_id_aliases WHERE old = ?")
+    } catch {
+      st = null
+    }
+    aliasStatements.set(db, st)
+  }
+  if (st === null) return publicId
+  const row = st.get(publicId) as { new: string } | undefined
+  return row?.new ?? publicId
+}
+
 /** poems.id for a public id (`16182` or `q1234`), or null. */
-export function poemIdByPublicId(db: Db, publicId: string): number | null {
+export function poemIdByPublicId(db: Db, raw: string): number | null {
+  const publicId = canonicalPublicId(db, raw)
   const row = db.q("SELECT id FROM poems WHERE public_id = ?").get(publicId) as { id: number } | undefined
   return row === undefined ? null : Number(row.id)
 }

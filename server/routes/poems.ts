@@ -39,7 +39,7 @@ import {
   poetSummary,
   type Row,
 } from "../dto.ts"
-import { decodeParam, listBody, listPoems, notFound, parseQuery, poemFilter } from "../query.ts"
+import { canonicalPublicId, decodeParam, listBody, listPoems, notFound, parseQuery, poemFilter } from "../query.ts"
 
 export function poemsRoutes(db: Db, _config: Config): Hono {
   const app = new Hono()
@@ -56,7 +56,7 @@ export function poemsRoutes(db: Db, _config: Config): Hono {
 
   // ── GET /api/poems/:publicId ─────────────────────────────────────────────
   app.get("/:publicId", (c) => {
-    const publicId = decodeParam(c.req.param("publicId"))
+    const publicId = canonicalPublicId(db, decodeParam(c.req.param("publicId")))
     if (!PublicPoemIdSchema.safeParse(publicId).success) return notFound(c, "poem")
     const parsed = parseQuery(c, PoemBaitsQuerySchema)
     if (!parsed.ok) return parsed.res
@@ -83,7 +83,7 @@ export function poemsRoutes(db: Db, _config: Config): Hono {
 
   // ── GET /api/poems/:publicId/baits ───────────────────────────────────────
   app.get("/:publicId/baits", (c) => {
-    const publicId = decodeParam(c.req.param("publicId"))
+    const publicId = canonicalPublicId(db, decodeParam(c.req.param("publicId")))
     if (!PublicPoemIdSchema.safeParse(publicId).success) return notFound(c, "poem")
     const parsed = parseQuery(c, PoemBaitsQuerySchema)
     if (!parsed.ok) return parsed.res
@@ -104,7 +104,7 @@ export function poemsRoutes(db: Db, _config: Config): Hono {
 
   // ── GET /api/poems/:publicId/similar (amendment 9) ───────────────────────
   app.get("/:publicId/similar", (c) => {
-    const publicId = decodeParam(c.req.param("publicId"))
+    const publicId = canonicalPublicId(db, decodeParam(c.req.param("publicId")))
     if (!PublicPoemIdSchema.safeParse(publicId).success) return notFound(c, "poem")
     const parsed = parseQuery(c, SimilarQuerySchema)
     if (!parsed.ok) return parsed.res

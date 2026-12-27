@@ -23,6 +23,9 @@ export const BUILD_PRAGMAS = [
 
 export const DDL = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- A public id an older artefact served that this one does not, and the قصيدة
+-- it now names (\`build --keep-ids\`): links in the wild keep opening.
+CREATE TABLE public_id_aliases (old TEXT PRIMARY KEY, new TEXT NOT NULL) WITHOUT ROWID;
 
 CREATE TABLE eras   (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, slug TEXT NOT NULL UNIQUE, sort INTEGER NOT NULL, kind TEXT NOT NULL);
 CREATE TABLE themes (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, slug TEXT NOT NULL UNIQUE, display TEXT NOT NULL, sort INTEGER NOT NULL, kind TEXT NOT NULL);

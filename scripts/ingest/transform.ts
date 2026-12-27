@@ -258,6 +258,28 @@ export function isPlayableBait(bait: {
 export const UNKNOWN_POET = "شاعر مجهول"
 
 /**
+ * adab.com rows (507 of them, plus 6 elsewhere) carry the بحر as the FIRST
+ * verse — «الطويل», «مجزوء الرمل» — with the metre column empty. Read as a
+ * hemistich it did two kinds of damage: every بيت of the قصيدة was paired one
+ * شطر off (the label was the صدر of بيت 1), and the dedup key became
+ * «شاعر|الطويل», so all of one شاعر's طويليات on that host collapsed into ONE
+ * قصيدة — 44 of محمد حسن أبو المحاسن's alone (docs/completeness.md).
+ *
+ * The label comes off and fills the metre column when that is empty. A verse
+ * counts as a label only when it is at most three words AND names a metre:
+ * no hemistich of the corpus is that short and also a بحر's name.
+ */
+export function stripMeterLabel(raw: RawPoem): RawPoem {
+  if ((raw.meter ?? "").trim() !== "") return raw
+  let i = 0
+  while (i < raw.verses.length && cleanText(raw.verses[i]) === "") i++
+  const first = cleanText(raw.verses[i])
+  if (first === "" || first.split(" ").length > 3) return raw
+  if (normalizeMeter(first).meterSlug === null) return raw
+  return { ...raw, meter: first, verses: raw.verses.slice(i + 1) }
+}
+
+/**
  * The identity of a قصيدة: شاعر + مطلع, and deliberately NOT its title.
  *
  * The title used to be in this key and it is why 6,264 duplicate قصائد (2.5% of
@@ -285,7 +307,8 @@ export function dedupKeyOf(nameKey: string, hemistichs: readonly string[]): stri
  * condition under which `transformPoem` returns `null`, so the two agree by
  * construction.
  */
-export function dedupKeyOfRaw(raw: RawPoem): string | null {
+export function dedupKeyOfRaw(input: RawPoem): string | null {
+  const raw = stripMeterLabel(input)
   const rawName = cleanText(stripParenthetical(raw.poetName ?? ""))
   const nameKey = canonicalNameKey(normalizeArabic(rawName === "" ? UNKNOWN_POET : rawName))
   for (const v of raw.verses) {
@@ -317,6 +340,67 @@ export interface DedupCandidate {
    * enough that the compilation rule can never reach it (see `RHYME_SCAN_MIN`).
    */
   rhymeShare: number
+}
+
+/**
+ * The normalised شطور of a raw row, hashed — what pass 0 compares to tell a
+ * second copy of a قصيدة from a DIFFERENT قصيدة that opens on the same شطر.
+ */
+export function bodyHashesOf(input: RawPoem): Uint32Array {
+  const raw = stripMeterLabel(input)
+  const out: number[] = []
+  for (const v of raw.verses) {
+    const c = cleanText(v)
+    if (c !== "") out.push(fnv1a32(normalizeArabic(c)))
+  }
+  return Uint32Array.from(out)
+}
+
+/** The share of `a`'s شطور that also occur in `b`. */
+export function overlapShare(a: Uint32Array, b: Uint32Array): number {
+  if (a.length === 0) return 1
+  const set = new Set(b)
+  let hit = 0
+  for (const h of a) if (set.has(h)) hit++
+  return hit / a.length
+}
+
+/**
+ * Below this share of its شطور found in the copy that won, a row is not a
+ * copy of that قصيدة: it is another قصيدة by the same شاعر whose مطلع happens
+ * to match (or a ديوان that repeats an opening formula). Copies of one قصيدة
+ * from different hosts agree on far more than half their شطور even when one is
+ * truncated; distinct poems agree on the مطلع and little else.
+ */
+export const SAME_POEM_SHARE = 0.5
+
+/**
+ * Split one (شاعر, مطلع) group into the قصائد it actually holds: the winner of
+ * the group, then the winner of whatever is not a copy of it, and so on. Each
+ * cluster's winner is returned with the suffix its dedup key gets: "" for the
+ * first (so every existing key is unchanged), "#2", "#3"… for the rest.
+ */
+export function clusterGroup(
+  group: readonly DedupCandidate[],
+  bodies: ReadonlyMap<number, Uint32Array>,
+): Array<{ at: number; suffix: string }> {
+  const out: Array<{ at: number; suffix: string }> = []
+  let rest = [...group]
+  while (rest.length > 0) {
+    const at = pickDedupWinner(rest)
+    const w = bodies.get(at)!
+    out.push({ at, suffix: out.length === 0 ? "" : `#${out.length + 1}` })
+    // Either direction folds: a row mostly inside the winner is a copy of it
+    // (or a truncated one), and a row the winner is mostly inside is a longer
+    // container of it — the compilation blobs `pickDedupWinner` demotes — and
+    // keeping that as a قصيدة of its own would put the blob back.
+    rest = rest.filter((c) => {
+      if (c.at === at) return false
+      const b = bodies.get(c.at)!
+      return overlapShare(b, w) < SAME_POEM_SHARE && overlapShare(w, b) < SAME_POEM_SHARE
+    })
+  }
+  return out
 }
 
 /**
@@ -362,7 +446,8 @@ export const RHYME_SCAN_MIN = 40
  * tashkeel — this runs on every one of the 254,630 raw rows, and a scraper that
  * kept the marks kept them throughout.
  */
-export function dedupCandidateOf(raw: RawPoem, at: number): DedupCandidate {
+export function dedupCandidateOf(input: RawPoem, at: number): DedupCandidate {
+  const raw = stripMeterLabel(input)
   return {
     at,
     hemistichs: raw.verses.length,
@@ -463,7 +548,8 @@ export function pickDedupWinner(
  * row has no verse that survives `cleanText` (design-server.md §6: zero-bait
  * poems are dropped, and Pass 2 asserts there are none in the artefact).
  */
-export function transformPoem(raw: RawPoem): TransformedPoem | null {
+export function transformPoem(input: RawPoem): TransformedPoem | null {
+  const raw = stripMeterLabel(input)
   // ── hemistichs ──────────────────────────────────────────────────────────
   const hemis: string[] = []
   for (const v of raw.verses) {

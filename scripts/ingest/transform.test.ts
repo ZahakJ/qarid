@@ -6,6 +6,8 @@ import { METERS_BY_SLUG } from "../../shared/meters.ts"
 import type { RawPoem } from "./readers.ts"
 import {
   aldiwanIdFrom,
+  clusterGroup,
+  stripMeterLabel,
   bareLength,
   dedupCandidateOf,
   dedupKeyOfRaw,
@@ -548,5 +550,66 @@ describe("isPlayableBait", () => {
     const t = must(raw({ verses: MUTANABBI }))
     expect(t.baits.map((b) => b.playable)).toEqual([true, true])
     expect(t.baits[0]!.playable).toBe(isPlayableBait(t.baits[0]!))
+  })
+})
+
+describe("stripMeterLabel", () => {
+  const row = (verses: string[], meter: string | null = null) =>
+    ({ title: "t", meter, verses, theme: null, poemUrl: null, poetName: "شاعر", poetDescription: null, poetUrl: null, poetEra: null, poetLocation: null, langType: null }) as unknown as RawPoem
+
+  it("takes a بحر name off the front and into the metre column", () => {
+    const out = stripMeterLabel(row(["الطويل", "ولما بنو اليونان ساءت فعالهم", "ولم يحفلوا منا بعتب ولا نصح"]))
+    expect(out.meter).toBe("الطويل")
+    expect(out.verses).toEqual(["ولما بنو اليونان ساءت فعالهم", "ولم يحفلوا منا بعتب ولا نصح"])
+    expect(stripMeterLabel(row(["مجزوء الرمل", "شطر أول هنا", "شطر ثان هنا"])).verses).toHaveLength(2)
+  })
+
+  it("leaves a row alone when the metre column is filled or the verse is a real شطر", () => {
+    const labelled = row(["الطويل", "شطر"], "بحر الطويل")
+    expect(stripMeterLabel(labelled)).toBe(labelled)
+    const real = row(["الطويل ليله والقصير نهاره", "شطر ثان"])
+    expect(stripMeterLabel(real)).toBe(real)
+  })
+
+  it("keys the قصيدة on its real مطلع", () => {
+    const a = dedupKeyOfRaw(row(["الطويل", "ولما بنو اليونان ساءت فعالهم", "x y"]))
+    const b = dedupKeyOfRaw(row(["الطويل", "يقولون لا تشكو الهموم فإنها", "x y"]))
+    expect(a).not.toBe(b)
+  })
+})
+
+describe("clusterGroup", () => {
+  const cand = (at: number, hemistichs: number) => ({ at, hemistichs, bahr: true, tashkeel: 0, aldiwan: false, rhymeShare: 1 })
+  const body = (...hs: number[]) => Uint32Array.from(hs)
+
+  it("folds copies of one قصيدة into its longest copy", () => {
+    const bodies = new Map([
+      [0, body(1, 2, 3, 4)],
+      [1, body(1, 2, 3, 4, 5, 6)],
+      [2, body(1, 2)],
+    ])
+    expect(clusterGroup([cand(0, 4), cand(1, 6), cand(2, 2)], bodies)).toEqual([{ at: 1, suffix: "" }])
+  })
+
+  it("keeps a different قصيدة that only shares the مطلع, under a suffixed key", () => {
+    const bodies = new Map([
+      [0, body(1, 2, 3, 4, 5, 6)],
+      [1, body(1, 7, 8, 9)],
+      [2, body(1, 7, 8)],
+    ])
+    expect(clusterGroup([cand(0, 6), cand(1, 4), cand(2, 3)], bodies)).toEqual([
+      { at: 0, suffix: "" },
+      { at: 1, suffix: "#2" },
+    ])
+  })
+
+  it("does not keep a container the winner sits inside", () => {
+    const blob = cand(1, 40)
+    blob.bahr = false
+    const bodies = new Map([
+      [0, body(1, 2, 3, 4)],
+      [1, body(1, 2, 3, 4, ...Array.from({ length: 36 }, (_, i) => 100 + i))],
+    ])
+    expect(clusterGroup([cand(0, 4), blob], bodies).map((c) => c.at)).toHaveLength(1)
   })
 })

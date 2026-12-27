@@ -79,7 +79,7 @@ import { albumPool, readableAlbum } from "../albumGame.ts"
 import type { Config } from "../config.ts"
 import type { Db } from "../db.ts"
 import { BAIT_COLS, POEM_COLS, POEM_JOINS, baitDto, num, poemSummary, str, strOrNull, type Row } from "../dto.ts"
-import { decodeParam } from "../query.ts"
+import { canonicalPublicId, decodeParam } from "../query.ts"
 import { clientKey, createRateLimiter } from "../ratelimit.ts"
 import {
   addAlbumEntries,
@@ -470,7 +470,7 @@ const POEM_BY = `SELECT ${POEM_COLS}, p.dedup_key AS p_dedup_key
 
 /** …by PUBLIC id — what the client sends at add time. */
 function poemRowById(db: Db, publicId: string): Row | undefined {
-  return db.q(`${POEM_BY} WHERE p.public_id = ?`).get(publicId) as Row | undefined
+  return db.q(`${POEM_BY} WHERE p.public_id = ?`).get(canonicalPublicId(db, publicId)) as Row | undefined
 }
 
 /** …by DEDUP KEY — what the shelf stored, a point lookup on the UNIQUE index. */

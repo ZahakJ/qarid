@@ -44,7 +44,8 @@ import { readRecords } from "./readers.ts"
 import {
   dedupCandidateOf,
   dedupKeyOfRaw,
-  pickDedupWinner,
+  bodyHashesOf,
+  clusterGroup,
   transformPoem,
   type DedupCandidate,
   type TransformedPoem,
@@ -65,6 +66,16 @@ export interface BuildOptions {
   builtAt?: string
   /** `false` in tests — the fixture build should not narrate. */
   log?: boolean
+  /**
+   * A previous artefact whose poem ids and public ids this build keeps.
+   *
+   * A shared link to a non-aldiwan قصيدة is `/p/q<id>`, and readers' saved
+   * أبيات are `<public id>:<position>`, so a rebuild that renumbers poems
+   * breaks both. With this set, every قصيدة the old artefact held (matched by
+   * its source url, else by its dedup key) gets its old id back, and every
+   * قصيدة it did not hold is appended after the old highest id.
+   */
+  keepIdsFrom?: string
 }
 
 export interface BuildReport {
@@ -249,12 +260,14 @@ interface Pass1Result {
  * corpus: the whole build is 169 s against 155 s for the same build with a
  * one-number rank.
  */
-async function runPass0(opts: BuildOptions, say: (m: string) => void): Promise<Map<string, number>> {
+async function runPass0(opts: BuildOptions, say: (m: string) => void): Promise<Map<number, string>> {
   // The whole GROUP, not a running best: `pickDedupWinner`'s compilation rule
   // measures a candidate against the longest بحر-labelled copy of the same
   // مطلع, and that copy can arrive after it. One `DedupCandidate` is five
-  // scalars, so holding all 254,630 costs ~40 MB and nothing is re-read.
+  // scalars; the hashed شطور `clusterGroup` compares are ~30 MB over the
+  // corpus, so nothing is re-read.
   const groups = new Map<string, DedupCandidate[]>()
+  const bodies = new Map<number, Uint32Array>()
   let ordinal = -1
   for (const src of opts.sources) {
     say(`pass 0: ${src}`)
@@ -263,22 +276,79 @@ async function runPass0(opts: BuildOptions, say: (m: string) => void): Promise<M
       const key = dedupKeyOfRaw(raw)
       if (key === null) continue
       const cand = dedupCandidateOf(raw, ordinal)
+      bodies.set(ordinal, bodyHashesOf(raw))
       const held = groups.get(key)
       if (held === undefined) groups.set(key, [cand])
       else held.push(cand)
     }
   }
-  const winners = new Map<string, number>()
-  for (const [key, group] of groups) winners.set(key, pickDedupWinner(group))
-  say(`pass 0 done: ${(ordinal + 1).toLocaleString("en")} rows, ${winners.size.toLocaleString("en")} distinct قصائد`)
+  // ordinal of each kept row → the dedup key it is stored under. A group is
+  // usually ONE قصيدة; when it holds several that merely share a مطلع
+  // (`clusterGroup`), the second and later keep a suffixed key.
+  const winners = new Map<number, string>()
+  let split = 0
+  for (const [key, group] of groups) {
+    if (group.length === 1) {
+      winners.set(group[0]!.at, key)
+      continue
+    }
+    const clusters = clusterGroup(group, bodies)
+    if (clusters.length > 1) split += clusters.length - 1
+    for (const c of clusters) winners.set(c.at, key + c.suffix)
+  }
+  say(
+    `pass 0 done: ${(ordinal + 1).toLocaleString("en")} rows, ${groups.size.toLocaleString("en")} distinct مطالع, ` +
+      `${winners.size.toLocaleString("en")} قصائد (${split.toLocaleString("en")} split off a shared مطلع)`,
+  )
   return winners
+}
+
+/** The ids a previous artefact gave its poems, by source url and by dedup key. */
+type KeptIds = {
+  byUrl: Map<string, number>
+  byKey: Map<string, number>
+  publicOf: Map<number, string>
+  urlOf: Map<number, string>
+  max: number
+}
+
+function loadKeptIds(path: string): KeptIds {
+  const old = new DatabaseSync(path, { readOnly: true })
+  try {
+    const byUrl = new Map<string, number>()
+    const dupUrl = new Set<string>()
+    const byKey = new Map<string, number>()
+    const publicOf = new Map<number, string>()
+    const urlOf = new Map<number, string>()
+    let max = 0
+    for (const r of old.prepare("SELECT id, public_id AS pid, url, dedup_key AS k FROM poems").iterate() as Iterable<{
+      id: number
+      pid: string
+      url: string | null
+      k: string
+    }>) {
+      if (r.url !== null) {
+        if (byUrl.has(r.url)) dupUrl.add(r.url)
+        byUrl.set(r.url, r.id)
+        urlOf.set(r.id, r.url)
+      }
+      byKey.set(r.k, r.id)
+      publicOf.set(r.id, r.pid)
+      if (r.id > max) max = r.id
+    }
+    // A url two old poems shared identifies neither.
+    for (const u of dupUrl) byUrl.delete(u)
+    return { byUrl, byKey, publicOf, urlOf, max }
+  } finally {
+    old.close()
+  }
 }
 
 async function runPass1(
   db: DatabaseSync,
   opts: BuildOptions,
   lookups: Lookups,
-  winners: Map<string, number>,
+  winners: Map<number, string>,
   say: (m: string) => void,
 ): Promise<Pass1Result> {
   const insPoem = db.prepare(
@@ -321,6 +391,126 @@ async function runPass1(
     }
   }
 
+  // Ids: sequential in source order, unless `keepIdsFrom` names an older
+  // artefact — then a قصيدة it held gets its old id back and a new one waits
+  // for the end of the stream and is numbered after the old highest id.
+  const kept = opts.keepIdsFrom ? loadKeptIds(opts.keepIdsFrom) : null
+  const usedIds = new Set<number>()
+  const deferred: TransformedPoem[] = []
+  const publicByUrl = new Map<string, string>()
+  const publicByKey = new Map<string, string>()
+  const foldedInto = new Map<string, string>()
+  let keptCount = 0
+  let lastId = 0
+
+  /** Insert one kept قصيدة under `id`; false when the UNIQUE index refused it. */
+  const insert = (poem: TransformedPoem, id: number, publicId: string): boolean => {
+    if (poem.meterUnmapped !== null) {
+      unmapped.set(poem.meterUnmapped, (unmapped.get(poem.meterUnmapped) ?? 0) + 1)
+    }
+
+    begin()
+
+    // The شاعر is identified by name_key and materialised only in Pass 2 —
+    // but the id is handed out now, because `poems.poet_id` needs it.
+    let poet = poets.get(poem.poet.nameKey)
+    const poetIsNew = poet === undefined
+    if (poet === undefined) {
+      poet = {
+        id: ++poetId,
+        name: poem.poet.name,
+        nameKey: poem.poet.nameKey,
+        canonicalName: poem.poet.isCanonicalName,
+        letter: poem.poet.letter ?? "ا",
+        sortKey: poem.poet.sortKey,
+        eraVotes: new Map(),
+        locationVotes: new Map(),
+        description: null,
+        urlSlugs: new Set(),
+        aliasUrlSlugs: new Set(),
+        sourceKeys: new Set(),
+        sourceUrl: null,
+        poemCount: 0,
+        baitCount: 0,
+      }
+      poets.set(poem.poet.nameKey, poet)
+    }
+
+    const res = insPoem.run(
+      id,
+      publicId,
+      poem.aldiwanId,
+      poet.id,
+      poem.title,
+      poem.titleKey,
+      idOrNull(lookups.meterId, poem.meterSlug),
+      poem.meterVariant,
+      idOrNull(lookups.themeId, poem.themeSlug),
+      idOrNull(lookups.eraId, poem.eraSlug),
+      poem.langType,
+      poem.baitCount,
+      poem.rhyme,
+      poem.rhymeShare,
+      poem.firstLetter,
+      poem.hasTashkeel ? 1 : 0,
+      poem.previewSadr,
+      poem.previewAjuz,
+      poem.dedupKey,
+      poem.url,
+    )
+
+    // Unreachable now that pass 0 hands out one key per kept row — kept as
+    // the safety net that would catch a drift between the two passes' keys.
+    if (Number(res.changes) === 0) {
+      duplicatePoems++
+      // A شاعر first met on a duplicate row must not survive as a ghost with
+      // zero poems — hand the id back so poet ids stay contiguous.
+      if (poetIsNew) {
+        poets.delete(poem.poet.nameKey)
+        poetId--
+      }
+      return false
+    }
+    poemId++
+
+    votePoet(poet, poem)
+    poet.poemCount++
+    poet.baitCount += poem.baitCount
+
+    for (const b of poem.baits) {
+      const bid = ++baitId
+      insBait.run(
+        bid,
+        id,
+        b.position,
+        b.sadr,
+        b.ajuz,
+        b.firstLetter,
+        b.rawiyy,
+        b.lastLetter,
+        b.hFull,
+        b.hSadr,
+        b.isPartial ? 1 : 0,
+      )
+      insFts.run(bid, b.norm)
+      if (b.playable) insPlayable.run(bid, b.bucket, b.rand, b.opensConj ? 1 : 0)
+    }
+
+    if (poemId % INGEST_TX_SIZE === 0) {
+      commit()
+      const rss = process.memoryUsage.rss() / 1024 / 1024
+      if (rss > peakRssMb) peakRssMb = rss
+      say(
+        `  ${poemId.toLocaleString("en")} poems · ${baitId.toLocaleString("en")} أبيات · ` +
+          `${poets.size.toLocaleString("en")} poets · rss ${rss.toFixed(0)} MB`,
+      )
+    }
+    return true
+  }
+
+  const publicIdOf = (poem: TransformedPoem, id: number): string =>
+    poem.aldiwanId === null ? `q${id}` : String(poem.aldiwanId)
+
   for (const src of opts.sources) {
     say(`pass 1: ${src}`)
     for await (const raw of readRecords(src)) {
@@ -333,117 +523,77 @@ async function runPass1(
       // Counted here, not in `votePoet`: this row may still lose dedup below,
       // and it would have been its own `poets` row before the alias table.
       if (!poem.poet.isCanonicalName) aliasKeys.add(normalizeArabic(poem.poet.name))
-      // Not the copy pass 0 chose — a duplicate قصيدة under another title, or a
-      // shorter reading of it. `dedupKey` is the same string pass 0 keyed on
-      // (`dedupKeyOf`), so the two passes cannot disagree about what a قصيدة is.
-      if (winners.get(poem.dedupKey) !== ordinal) {
+      // Not a row pass 0 kept — a duplicate قصيدة under another title, or a
+      // shorter reading of it. Pass 0 keyed on the same `dedupKeyOf` string,
+      // so the two passes cannot disagree about what a قصيدة is; a kept row is
+      // stored under the key pass 0 gave it, suffixed when its مطلع is shared.
+      const key = winners.get(ordinal)
+      if (key === undefined || !key.startsWith(poem.dedupKey)) {
         duplicatePoems++
+        // Where this copy went: an old artefact may have served it as a
+        // قصيدة of its own, and its link should open the copy that won.
+        if (kept !== null && poem.url !== null) foldedInto.set(poem.url, poem.dedupKey)
         continue
       }
-      if (poem.meterUnmapped !== null) {
-        unmapped.set(poem.meterUnmapped, (unmapped.get(poem.meterUnmapped) ?? 0) + 1)
-      }
+      poem.dedupKey = key
 
-      begin()
-
-      // The شاعر is identified by name_key and materialised only in Pass 2 —
-      // but the id is handed out now, because `poems.poet_id` needs it.
-      let poet = poets.get(poem.poet.nameKey)
-      const poetIsNew = poet === undefined
-      if (poet === undefined) {
-        poet = {
-          id: ++poetId,
-          name: poem.poet.name,
-          nameKey: poem.poet.nameKey,
-          canonicalName: poem.poet.isCanonicalName,
-          letter: poem.poet.letter ?? "ا",
-          sortKey: poem.poet.sortKey,
-          eraVotes: new Map(),
-          locationVotes: new Map(),
-          description: null,
-          urlSlugs: new Set(),
-          aliasUrlSlugs: new Set(),
-          sourceKeys: new Set(),
-          sourceUrl: null,
-          poemCount: 0,
-          baitCount: 0,
-        }
-        poets.set(poem.poet.nameKey, poet)
-      }
-
-      const nextId = poemId + 1
-      const publicId = poem.aldiwanId === null ? `q${nextId}` : String(poem.aldiwanId)
-      const res = insPoem.run(
-        nextId,
-        publicId,
-        poem.aldiwanId,
-        poet.id,
-        poem.title,
-        poem.titleKey,
-        idOrNull(lookups.meterId, poem.meterSlug),
-        poem.meterVariant,
-        idOrNull(lookups.themeId, poem.themeSlug),
-        idOrNull(lookups.eraId, poem.eraSlug),
-        poem.langType,
-        poem.baitCount,
-        poem.rhyme,
-        poem.rhymeShare,
-        poem.firstLetter,
-        poem.hasTashkeel ? 1 : 0,
-        poem.previewSadr,
-        poem.previewAjuz,
-        poem.dedupKey,
-        poem.url,
-      )
-
-      // Unreachable now that pass 0 hands out one ordinal per key — kept as
-      // the safety net that made design-server.md §6's "first-wins" true, and
-      // as the thing that would catch a drift between the two passes' keys.
-      if (Number(res.changes) === 0) {
-        duplicatePoems++
-        // A شاعر first met on a duplicate row must not survive as a ghost with
-        // zero poems — hand the id back so poet ids stay contiguous.
-        if (poetIsNew) {
-          poets.delete(poem.poet.nameKey)
-          poetId--
-        }
+      if (kept === null) {
+        const id = lastId + 1
+        if (insert(poem, id, publicIdOf(poem, id))) lastId = id
         continue
       }
-      poemId = nextId
-
-      votePoet(poet, poem)
-      poet.poemCount++
-      poet.baitCount += poem.baitCount
-
-      for (const b of poem.baits) {
-        const id = ++baitId
-        insBait.run(
-          id,
-          poemId,
-          b.position,
-          b.sadr,
-          b.ajuz,
-          b.firstLetter,
-          b.rawiyy,
-          b.lastLetter,
-          b.hFull,
-          b.hSadr,
-          b.isPartial ? 1 : 0,
-        )
-        insFts.run(id, b.norm)
-        if (b.playable) insPlayable.run(id, b.bucket, b.rand, b.opensConj ? 1 : 0)
+      // The dedup key first: it names the قصيدة, and the url names only the
+      // copy that happened to win. When a better copy wins this time the key
+      // still finds the id the قصيدة had; the url catches a قصيدة whose key
+      // was wrong before (a metre label read as its مطلع).
+      let old = kept.byKey.get(poem.dedupKey)
+      if (old === undefined || usedIds.has(old)) old = poem.url !== null ? kept.byUrl.get(poem.url) : undefined
+      if (old === undefined || usedIds.has(old)) {
+        deferred.push(poem)
+        continue
       }
-
-      if (poemId % INGEST_TX_SIZE === 0) {
-        commit()
-        const rss = process.memoryUsage.rss() / 1024 / 1024
-        if (rss > peakRssMb) peakRssMb = rss
-        say(
-          `  ${poemId.toLocaleString("en")} poems · ${baitId.toLocaleString("en")} أبيات · ` +
-            `${poets.size.toLocaleString("en")} poets · rss ${rss.toFixed(0)} MB`,
-        )
+      usedIds.add(old)
+      // The old public id verbatim: for an aldiwan قصيدة it is the same number
+      // anyway, and for the rest it is what links in the wild point at.
+      const pid = kept.publicOf.get(old) ?? publicIdOf(poem, old)
+      if (insert(poem, old, pid)) {
+        keptCount++
+        if (poem.url !== null) publicByUrl.set(poem.url, pid)
+        publicByKey.set(poem.dedupKey, pid)
       }
     }
+  }
+  if (kept !== null) {
+    lastId = kept.max
+    for (const poem of deferred) {
+      const id = lastId + 1
+      if (insert(poem, id, publicIdOf(poem, id))) {
+        lastId = id
+        if (poem.url !== null) publicByUrl.set(poem.url, publicIdOf(poem, id))
+        publicByKey.set(poem.dedupKey, publicIdOf(poem, id))
+      }
+    }
+    // An old id nothing took: point its public id at whatever قصيدة now holds
+    // the same source row — the row itself, or the copy it was folded into —
+    // so a link to it opens that.
+    const live = new Set(publicByUrl.values())
+    const insAlias = db.prepare("INSERT OR IGNORE INTO public_id_aliases (old, new) VALUES (?, ?)")
+    let aliased = 0
+    begin()
+    for (const [id, pid] of kept.publicOf) {
+      if (usedIds.has(id) || live.has(pid)) continue
+      const url = kept.urlOf.get(id)
+      const folded = url === undefined ? undefined : foldedInto.get(url)
+      const target =
+        url === undefined ? undefined : (publicByUrl.get(url) ?? (folded === undefined ? undefined : publicByKey.get(folded)))
+      if (target !== undefined && Number(insAlias.run(pid, target).changes) > 0) aliased++
+    }
+    commit()
+    say(`pass 1: ${aliased} old public ids aliased to the قصيدة that now holds their source row`)
+    say(
+      `pass 1: ${keptCount.toLocaleString("en")} قصائد kept their ids, ${deferred.length.toLocaleString("en")} appended after ${kept.max.toLocaleString("en")}, ` +
+        `${(kept.publicOf.size - keptCount).toLocaleString("en")} old ids unused`,
+    )
   }
   commit()
 
