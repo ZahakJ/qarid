@@ -66,6 +66,33 @@ export function poemShareUrl(origin: string, id: string): string {
   return `${origin.replace(/\/+$/, "")}/p/${encodeURIComponent(id)}`
 }
 
+/** One بيت's shareable address — `/p/<id>/<n>`, which opens the قصيدة at it. */
+export function verseShareUrl(origin: string, id: string, position: number): string {
+  return `${poemShareUrl(origin, id)}/${position}`
+}
+
+/**
+ * «شارِك البيت» — the بيت itself, its شاعر, and the link that opens the قصيدة
+ * at that بيت. The verse is in the block because a chat shows the text even
+ * where it never fetches a preview.
+ */
+export function verseShareText({
+  sadr,
+  ajuz,
+  poet,
+  url,
+}: {
+  sadr: string
+  ajuz: string | null
+  poet: string
+  url: string
+}): string {
+  const lines = [ajuz ? `${sadr} … ${ajuz}` : sadr]
+  if (poet.trim()) lines.push(poet.trim())
+  lines.push(url)
+  return RLM + lines.join(`\n${RLM}`)
+}
+
 export function poemShareText({ heading, isMatla, poet, count, url = null }: PoemShareInput): string {
   const name = undecorate(heading)
   /* An untitled قصيدة is named by its مطلع, and «قصيدة مطلعها «…»» is how that

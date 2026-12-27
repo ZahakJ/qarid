@@ -69,7 +69,7 @@ import { albumAction, VisibilityBadge } from "../albums/AlbumPicker.tsx"
 import { AlbumReportAction } from "../components/Moderation.tsx"
 import { DiwanPlay } from "../albums/DiwanPlay.tsx"
 import { useAuth } from "../store/authStore.ts"
-import { nativeShareText } from "../platform/share.ts"
+import { shareTextBlock } from "../share/dailyShare.ts"
 import { headingOf } from "./shared.tsx"
 
 export function DiwanView({ code }: { code: string }) {
@@ -270,7 +270,7 @@ function DiwanHead({
 
   /* `shareOrigin()`, not `location.origin`: inside the APK the WebView serves
      from `https://localhost`, so a link built on it left the phone dead. */
-  const shareUrl = `${shareOrigin()}${routeHash({ view: "diwan", code: album.code })}`
+  const shareUrl = `${shareOrigin()}/diwan/${encodeURIComponent(album.code)}`
 
   /**
    * «شارِكه» — the ديوان as a BLOCK of text, not a bare URL.
@@ -287,9 +287,11 @@ function DiwanHead({
       baits: album.baits,
       url: shareUrl,
     })
-    void nativeShareText(text).then((shared) => {
-      if (shared) return
-      void writeClipboard(text).then((ok) => toast(ok ? "نُسخ نصّ الديوان" : "تعذّر النسخ", ok ? "ok" : "danger"))
+    // The poem page's delivery: the native sheet, the Web Share API where a
+    // browser has one (every phone browser), the clipboard otherwise.
+    void shareTextBlock(text).then((outcome) => {
+      if (outcome === "copied") toast("نُسخ نصّ الديوان", "ok")
+      else if (outcome === "failed") toast("تعذّر النسخ", "danger")
     })
   }
 

@@ -45,6 +45,14 @@ describe("deepLinkHash", () => {
     expect(deepLinkHash(`https://${HOST}/poems/q123`, HOST)).toBeNull()
   })
 
+  it("opens the shared PATH links — the ones the app itself hands out", () => {
+    expect(deepLinkHash(`https://${HOST}/p/16182`, HOST)).toBe("#/poem/16182")
+    expect(deepLinkHash(`https://${HOST}/p/q12/7`, HOST)).toBe("#/poem/q12?bayt=7")
+    expect(deepLinkHash(`https://${HOST}/d/2026-12-01`, HOST)).toBe("#/day/2026-12-01")
+    expect(deepLinkHash(`https://${HOST}/diwan/abc123`, HOST)).toBe("#/diwan/abc123")
+    expect(deepLinkHash("https://evil.example/p/16182", HOST)).toBeNull()
+  })
+
   it("rejects a non-hash fragment", () => {
     expect(deepLinkHash(`https://${HOST}/#not-a-route`, HOST)).toBeNull()
   })

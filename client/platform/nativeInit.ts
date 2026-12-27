@@ -13,6 +13,7 @@
  *    copied onto our own location so the hash router lands on the room.
  */
 
+import { sharePathToHash } from "../router.ts"
 import { askExit } from "../store/immersiveStore.ts"
 import { exitReader } from "../store/readerStore.ts"
 import { API_BASE, isNative, loadToken } from "./native.ts"
@@ -100,14 +101,22 @@ function expectedHost(): string {
  */
 export function deepLinkHash(rawUrl: string, host: string = expectedHost()): string | null {
   let hash: string
+  let pathname: string
   try {
     const u = new URL(rawUrl)
     if (!host || (u.host && u.host !== host)) return null
     hash = u.hash
+    pathname = u.pathname
   } catch {
     return null
   }
-  return hash.startsWith("#/") ? hash : null
+  if (hash.startsWith("#/")) return hash
+  // Every link the app SHARES is a path — `/p/<id>`, `/p/<id>/<n>`, `/d/<date>`,
+  // `/diwan/<code>` — so that a chat can unfurl it. Opened on a phone with the
+  // app installed, it arrives here with no fragment at all; the browser's
+  // fold (`sharePathToHash`) is the one that knows what it means.
+  const folded = sharePathToHash(pathname, "")
+  return folded === null ? null : folded.slice(folded.indexOf("#"))
 }
 
 /**

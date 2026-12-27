@@ -9,12 +9,9 @@ import type { Db } from "./db.ts"
 import type { UsersDb } from "./users.ts"
 import { allowlistedOrigin, corsPreflightResponse, originGuard } from "./origin.ts"
 import { ASSETLINKS } from "./assetlinks.ts"
-import { injectPoemHead } from "./share.ts"
+import { injectSiteHead, mountDiwanShare, mountPoemShare } from "./poemShare.ts"
 import { dailyShareRoutes } from "./daily.ts"
 import { mountPrivacy } from "./privacy.ts"
-import { decodeParam } from "./query.ts"
-import { PublicPoemIdSchema } from "../shared/schema.ts"
-import { UNTITLED } from "../shared/constants.ts"
 import { anthologyRoutes } from "./routes/anthology.ts"
 import { authRoutes } from "./routes/auth.ts"
 import { baitsRoutes } from "./routes/baits.ts"
@@ -284,9 +281,14 @@ export function createApp(
       if (c.res.ok) c.res.headers.set("Cache-Control", "public, max-age=31536000, immutable")
     })
     app.use("/assets/*", serveStatic({ root: path.relative(process.cwd(), distDir) }))
+    // The site's own preview, for a bare link to the front page: without it a
+    // pasted «qarid…» unfurled as a title and nothing else. Only `/` gets it;
+    // the share paths write their own, and two og:title tags would let each
+    // scraper pick a different one.
+    const homeHtml = injectSiteHead(indexHtml, config.publicOrigin)
     app.get("/", (c) => {
       c.header("Cache-Control", "no-cache")
-      return c.html(indexHtml)
+      return c.html(homeHtml)
     })
 
     /**
@@ -303,42 +305,8 @@ export function createApp(
      * router resolves a dead poem id to the home view, and answering a shared
      * link with a 404 page would be a worse end to it than the app itself.
      */
-    app.get("/p/:publicId", (c) => {
-      c.header("Cache-Control", "no-cache")
-      const publicId = decodeParam(c.req.param("publicId"))
-      // No corpus (the `--no-db` shell) means no name to give it; the shell
-      // still serves, because the link must not break just because this server
-      // is running without an artefact.
-      if (db === null || !PublicPoemIdSchema.safeParse(publicId).success) return c.html(indexHtml)
-
-      const row = db
-        .q(
-          `SELECT p.title AS title, p.preview_sadr AS matla, p.bait_count AS n, po.name AS poet
-             FROM poems p JOIN poets po ON po.id = p.poet_id
-            WHERE p.public_id = ?`,
-        )
-        .get(publicId) as { title: string | null; matla: string | null; n: number; poet: string | null } | undefined
-      if (row === undefined) return c.html(indexHtml)
-
-      // The heading rule is `headingOf`'s, and it has to be: the tab title and
-      // the unfurl must name the قصيدة the same way its own page does.
-      const title = (row.title ?? "").trim()
-      const matla = (row.matla ?? "").trim()
-      const isMatla = title === "" || title === UNTITLED
-      const origin = config.publicOrigin.replace(/\/+$/, "")
-
-      return c.html(
-        injectPoemHead(indexHtml, {
-          heading: isMatla ? matla : title,
-          isMatla,
-          poet: (row.poet ?? "").trim(),
-          count: Number(row.n) || 0,
-          matla,
-          url: `${origin}/p/${encodeURIComponent(publicId)}`,
-          image: `${origin}/icons/icon-512.png`,
-        }),
-      )
-    })
+    mountPoemShare(app, db, config, indexHtml)
+    mountDiwanShare(app, users, config, indexHtml)
 
     /**
      * PWA files served from the scope ROOT (docs/roadmap-mobile.md §M0).

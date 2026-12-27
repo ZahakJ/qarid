@@ -83,6 +83,7 @@ export const COPY_MODES = [
   { key: "bayt", label: "البيت" },
   { key: "bayt-poet", label: "البيت والشاعر" },
   { key: "poem", label: "القصيدة كاملة" },
+  { key: "link", label: "رابط البيت" },
 ] as const
 
 export type CopyMode = (typeof COPY_MODES)[number]["key"]

@@ -467,8 +467,18 @@ describe("sharePathToHash", () => {
     expect(sharePathToHash("/p/16182/", "")).toBe("/#/poem/16182")
   })
 
+  it("folds a link to one بيت into the قصيدة scrolled to it", () => {
+    expect(sharePathToHash("/p/16182/7", "")).toBe("/#/poem/16182?bayt=7")
+    expect(sharePathToHash("/p/q12/3/", "")).toBe("/#/poem/q12?bayt=3")
+    expect(sharePathToHash("/p/16182/0", "")).toBeNull()
+  })
+
+  it("folds a shared ديوان link into its hash route", () => {
+    expect(sharePathToHash("/diwan/abc123", "")).toBe("/#/diwan/abc123")
+  })
+
   it("leaves every other path alone", () => {
-    for (const p of ["/", "/poem/16182", "/p", "/p/", "/p/a/b", "/assets/index.js"]) {
+    for (const p of ["/", "/poem/16182", "/p", "/p/", "/p/a/b", "/p/1/2/3", "/diwan", "/assets/index.js"]) {
       expect(sharePathToHash(p, "")).toBeNull()
     }
   })

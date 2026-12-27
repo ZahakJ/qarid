@@ -46,8 +46,10 @@ export type PoemMeta = {
   matla?: string | null
   /** the canonical `/p/<id>` URL this was served under */
   url: string
-  /** absolute URL of the preview image, or null for none */
+  /** absolute URL of the preview image (a 1200×630 card), or null for none */
   image?: string | null
+  /** set when the link is to ONE بيت (`/p/<id>/<n>`): the preview quotes it */
+  verse?: { sadr: string; ajuz: string | null; position: number } | null
 }
 
 /** «سبيل الجَماهير — قريض», the tab title and the unfurl's headline. */
@@ -94,10 +96,17 @@ function echoesHeading(heading: string, matla: string | null | undefined): boole
   return a === b || a.startsWith(b) || b.startsWith(a)
 }
 
+/** «صدر … عجز — الشاعر», the description of a link to one بيت. */
+export function verseDescription(v: { sadr: string; ajuz: string | null }, poet: string): string {
+  const line = v.ajuz ? `${v.sadr} … ${v.ajuz}` : v.sadr
+  const name = poet.trim()
+  return name ? `${line} — ${name}` : line
+}
+
 /** The og:/twitter: block for one قصيدة, ready to drop before `</head>`. */
 export function poemMetaTags(meta: PoemMeta): string {
   const title = poemTitle(meta)
-  const desc = poemDescription(meta)
+  const desc = meta.verse ? verseDescription(meta.verse, meta.poet) : poemDescription(meta)
   const tags = [
     ["og:type", "article"],
     ["og:site_name", "قريض"],
@@ -106,7 +115,15 @@ export function poemMetaTags(meta: PoemMeta): string {
     ["og:url", meta.url],
     ["og:locale", "ar_AR"],
   ]
-  if (meta.image) tags.push(["og:image", meta.image])
+  if (meta.image) {
+    tags.push(["og:image", meta.image])
+    // A card, not the icon: the dimensions let a chat lay the preview out
+    // before the image arrives, and the alt is the verse it shows.
+    if (meta.image.includes("/og/")) {
+      tags.push(["og:image:type", "image/png"], ["og:image:width", "1200"], ["og:image:height", "630"])
+    }
+    tags.push(["og:image:alt", desc])
+  }
 
   const lines = tags.map(([p, v]) => `<meta property="${escapeHtml(p!)}" content="${escapeHtml(v!)}" />`)
   // Twitter reads og:* for everything but the card SHAPE, so only the two that

@@ -225,4 +225,55 @@ describe.skipIf(!built)("GET /p/:publicId on data/fixture.db", () => {
     const res = await api.request(`/p/${poemId}`)
     expect(res.headers.get("cache-control")).toContain("no-cache")
   })
+
+  it("points the preview at the قصيدة's own card, not the app icon", async () => {
+    const html = await (await api.request(`/p/${poemId}`)).text()
+    expect(html).toContain(`content="https://qarid.example.com/og/p/${poemId}.png"`)
+    expect(html).toContain('property="og:image:width" content="1200"')
+    expect(html).toContain('name="twitter:card" content="summary_large_image"')
+  })
+
+  it("gives a link to one بيت that بيت's text, url and card", async () => {
+    const html = await (await api.request(`/p/${poemId}/1`)).text()
+    expect(html).toContain(`content="https://qarid.example.com/p/${poemId}/1"`)
+    expect(html).toContain(`/og/p/${poemId}-1.png`)
+    const desc = /property="og:description" content="([^"]*)"/.exec(html)?.[1] ?? ""
+    expect(desc).toContain("…")
+  })
+
+  it("serves the plain قصيدة head for a بيت past its end", async () => {
+    const html = await (await api.request(`/p/${poemId}/99999`)).text()
+    expect(html).toContain(`content="https://qarid.example.com/p/${poemId}"`)
+  })
+
+  it("renders the card as a PNG and caches it", async () => {
+    const res = await api.request(`/og/p/${poemId}.png`)
+    expect(res.status).toBe(200)
+    expect(res.headers.get("content-type")).toBe("image/png")
+    const buf = new Uint8Array(await res.arrayBuffer())
+    expect([...buf.slice(1, 4)].map((c) => String.fromCharCode(c)).join("")).toBe("PNG")
+    expect(res.headers.get("cache-control")).toContain("max-age=")
+  })
+
+  it("answers 404 for a card of nothing", async () => {
+    expect((await api.request("/og/p/999999999.png")).status).toBe(404)
+    expect((await api.request(`/og/p/${poemId}-99999.png`)).status).toBe(404)
+    expect((await api.request("/og/p/nonsense")).status).toBe(404)
+  })
+
+  it("rate-limits card renders per client, and serves cached cards past the limit", async () => {
+    const fresh = createApp(loadConfig({ DB_PATH: FIXTURE_DB, NODE_ENV: "test" } as NodeJS.ProcessEnv), db).app
+    const ids = ((await (await fresh.request("/api/poems?limit=30")).json()) as { items: { id: string }[] }).items.map(
+      (i) => i.id,
+    )
+    const headers = { "cf-connecting-ip": "203.0.113.9" }
+    const statuses: number[] = []
+    for (const id of ids) statuses.push((await fresh.request(`/og/p/${id}.png`, { headers })).status)
+    expect(statuses.slice(0, 20).every((s) => s === 200)).toBe(true)
+    if (ids.length > 20) {
+      expect(statuses.slice(20)).toContain(429)
+      // the first card is cached, so asking again costs nothing
+      expect((await fresh.request(`/og/p/${ids[0]}.png`, { headers })).status).toBe(200)
+    }
+  })
 })

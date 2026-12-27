@@ -14,7 +14,7 @@
  *  • body data-attributes mirror the settings slice so CSS can react without
  *    every component subscribing.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { HOME, initRouter, navigate, pageKey, routeHash, routeTitle, useRoute, type Route } from "./router.ts"
 import { rememberScroll, scrollTargetFor } from "./chrome.ts"
 import { motionReduced, useSettings } from "./store/settingsStore.ts"
@@ -36,36 +36,42 @@ import { InstallControl } from "./components/InstallControl.tsx"
 import { useAuth } from "./store/authStore.ts"
 import { nativeBoot } from "./platform/nativeInit.ts"
 import { useKeyboard } from "./hooks/useKeyboard.ts"
-import { DuelPlayView } from "./duel/DuelPlayView.tsx"
-import { DuelSetupView } from "./duel/DuelSetupView.tsx"
-import { DuelSummaryView } from "./duel/DuelSummaryView.tsx"
 import { ShareCardHost } from "./share/ShareDialog.tsx"
 import { AlbumPickerHost } from "./albums/AlbumPicker.tsx"
-import { DiwanView } from "./views/DiwanView.tsx"
-import { DiwansView } from "./views/DiwansView.tsx"
-import { ArsenalView } from "./views/ArsenalView.tsx"
 import { BrowseView } from "./views/BrowseView.tsx"
-import { BuhurView } from "./views/BuhurView.tsx"
-import { DrillView } from "./views/DrillView.tsx"
-import { FavoritesView } from "./views/FavoritesView.tsx"
-import { DailyView } from "./views/DailyView.tsx"
-import { DayView } from "./views/DayView.tsx"
 import { HomeView } from "./views/HomeView.tsx"
 import { MoreView } from "./views/MoreView.tsx"
 import { PoemView } from "./views/PoemView.tsx"
 import { PoetView } from "./views/PoetView.tsx"
 import { PoetsView } from "./views/PoetsView.tsx"
-import { PrivacyView } from "./views/PrivacyView.tsx"
-import { QafiyaView } from "./views/QafiyaView.tsx"
-import { ProfileView } from "./views/ProfileView.tsx"
-import { RoomView } from "./views/RoomView.tsx"
-import { MatchView } from "./match/MatchView.tsx"
-import { RulesView } from "./views/RulesView.tsx"
 import { SearchView } from "./views/SearchView.tsx"
-import { StatsView } from "./views/StatsView.tsx"
-import { TrainHubView } from "./views/TrainHubView.tsx"
-import { AnthologyIndexView, AnthologyShelfView } from "./views/AnthologyView.tsx"
-import { WanderView } from "./views/WanderView.tsx"
+
+/* The reading surfaces a shared link lands on (home, قصيدة, شاعر, search,
+   browse) ship in the first bundle; everything else — the duel, rooms, the
+   training hub, the ديوان shelves, the stats — loads when first opened. The
+   service worker precaches every chunk, so an installed app pays nothing. */
+const DuelPlayView = lazy(() => import("./duel/DuelPlayView.tsx").then((m) => ({ default: m.DuelPlayView })))
+const DuelSetupView = lazy(() => import("./duel/DuelSetupView.tsx").then((m) => ({ default: m.DuelSetupView })))
+const DuelSummaryView = lazy(() => import("./duel/DuelSummaryView.tsx").then((m) => ({ default: m.DuelSummaryView })))
+const DiwanView = lazy(() => import("./views/DiwanView.tsx").then((m) => ({ default: m.DiwanView })))
+const DiwansView = lazy(() => import("./views/DiwansView.tsx").then((m) => ({ default: m.DiwansView })))
+const ArsenalView = lazy(() => import("./views/ArsenalView.tsx").then((m) => ({ default: m.ArsenalView })))
+const BuhurView = lazy(() => import("./views/BuhurView.tsx").then((m) => ({ default: m.BuhurView })))
+const DrillView = lazy(() => import("./views/DrillView.tsx").then((m) => ({ default: m.DrillView })))
+const QafiyaView = lazy(() => import("./views/QafiyaView.tsx").then((m) => ({ default: m.QafiyaView })))
+const ProfileView = lazy(() => import("./views/ProfileView.tsx").then((m) => ({ default: m.ProfileView })))
+const RoomView = lazy(() => import("./views/RoomView.tsx").then((m) => ({ default: m.RoomView })))
+const MatchView = lazy(() => import("./match/MatchView.tsx").then((m) => ({ default: m.MatchView })))
+const RulesView = lazy(() => import("./views/RulesView.tsx").then((m) => ({ default: m.RulesView })))
+const StatsView = lazy(() => import("./views/StatsView.tsx").then((m) => ({ default: m.StatsView })))
+const TrainHubView = lazy(() => import("./views/TrainHubView.tsx").then((m) => ({ default: m.TrainHubView })))
+const WanderView = lazy(() => import("./views/WanderView.tsx").then((m) => ({ default: m.WanderView })))
+const PrivacyView = lazy(() => import("./views/PrivacyView.tsx").then((m) => ({ default: m.PrivacyView })))
+const DayView = lazy(() => import("./views/DayView.tsx").then((m) => ({ default: m.DayView })))
+const DailyView = lazy(() => import("./views/DailyView.tsx").then((m) => ({ default: m.DailyView })))
+const FavoritesView = lazy(() => import("./views/FavoritesView.tsx").then((m) => ({ default: m.FavoritesView })))
+const AnthologyIndexView = lazy(() => import("./views/AnthologyView.tsx").then((m) => ({ default: m.AnthologyIndexView })))
+const AnthologyShelfView = lazy(() => import("./views/AnthologyView.tsx").then((m) => ({ default: m.AnthologyShelfView })))
 
 /**
  * Masthead nav — the doors that exist from day one.
@@ -498,7 +504,9 @@ export function App() {
             عصر, #/browse by بحر) keeps its DOM and must NOT flash the page the
             reader is standing on. motion.css owns the 300ms rise. */}
         <div className="route-swap" key={route.view}>
-          <Body route={route} />
+          <Suspense fallback={null}>
+            <Body route={route} />
+          </Suspense>
         </div>
       </main>
       {/* The footer is a web affordance: on a phone its two links live in

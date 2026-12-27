@@ -36,8 +36,13 @@ const VERSE = "Amiri"
 const DISPLAY = "Aref Ruqaa"
 
 export type DailyCardInput = {
-  /** `YYYY-MM-DD`, printed as is (Western digits) */
+  /** the header's left corner: a `YYYY-MM-DD` date, or any short phrase */
   date: string
+  /**
+   * The header's right corner, gold. «بيت اليوم» when absent; a shared قصيدة
+   * passes its عنوان, cut at a word boundary to fit.
+   */
+  label?: string | null
   sadr: string
   ajuz?: string | null
   poet?: string | null
@@ -239,6 +244,18 @@ export function layoutDailyCard(input: DailyCardInput): CardLayout {
   }
 }
 
+/** `text` at HEAD_SIZE within `maxW`, cut at a word boundary with «…» if not. */
+function fitLabel(text: string, maxW: number): string {
+  const fits = (t: string) => scaled(measure(t, VERSE), HEAD_SIZE).width <= maxW
+  if (fits(text)) return text
+  const words = text.split(" ")
+  for (let n = words.length - 1; n >= 1; n--) {
+    const t = `${words.slice(0, n).join(" ")}…`
+    if (fits(t)) return t
+  }
+  return "قصيدة"
+}
+
 /** The card as SVG source — exported for tests and for inspection. */
 export function dailyCardSvg(input: DailyCardInput): string {
   const L = layoutDailyCard(input)
@@ -247,9 +264,13 @@ export function dailyCardSvg(input: DailyCardInput): string {
 
   // header: «بيت اليوم» at the right, the date at the left, both centred on
   // their own measured widths (no reliance on text-anchor under rtl)
-  const label = "بيت اليوم"
+  const corner = clean(input.date)
+  const cornerLtr = !/[\u0600-\u06FF]/.test(corner)
+  const dateW = scaled(measure(corner, VERSE, cornerLtr), HEAD_SIZE - 2).width
+  // The label gets what the corner leaves, less a gap; a long عنوان loses
+  // whole words from its end and gains an ellipsis rather than shrinking.
+  const label = fitLabel(clean(input.label) || "بيت اليوم", CARD_W - SIDE * 2 - dateW - HEAD_SIZE * 2)
   const labelW = scaled(measure(label, VERSE), HEAD_SIZE).width
-  const dateW = scaled(measure(input.date, VERSE, true), HEAD_SIZE - 2).width
   const headY = INSET + 58
   const markW = scaled(measure("قريض", DISPLAY), MARK_SIZE).width
   const markM = scaled(measure("قريض", DISPLAY), MARK_SIZE)
@@ -271,7 +292,7 @@ export function dailyCardSvg(input: DailyCardInput): string {
     `<rect width="${CARD_W}" height="${CARD_H}" fill="url(#g2)"/>`,
     `<rect x="${INSET + 0.5}" y="${INSET + 0.5}" width="${CARD_W - INSET * 2 - 1}" height="${CARD_H - INSET * 2 - 1}" fill="none" stroke="${GOLD}" stroke-opacity="0.34" stroke-width="1"/>`,
     t(CARD_W - SIDE - labelW / 2, headY, HEAD_SIZE, VERSE, GOLD, label),
-    t(SIDE + dateW / 2, headY, HEAD_SIZE - 2, VERSE, MUTED, input.date, "ltr"),
+    t(SIDE + dateW / 2, headY, HEAD_SIZE - 2, VERSE, MUTED, corner, cornerLtr ? "ltr" : "rtl"),
     ...L.verseLines.map((l) => t(cx, l.y, L.verseSize, VERSE, TEXT, l.text)),
     `<rect x="${CARD_W * 0.2}" y="${L.ruleY}" width="${CARD_W * 0.6}" height="1" fill="url(#rule)"/>`,
     poet ? t(cx, L.poetY, L.poetSize, DISPLAY, GOLD, poet) : "",

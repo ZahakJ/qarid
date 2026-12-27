@@ -45,7 +45,7 @@ import { savedFromBait, useCollections } from "../store/collectionsStore.ts"
 import { useKeyboard } from "../hooks/useKeyboard.ts"
 import { useNativeChrome } from "../hooks/useNativeChrome.ts"
 import { shareOrigin } from "../platform/native.ts"
-import { poemFullShareText, poemShareText, poemShareUrl } from "../poem/share.ts"
+import { poemFullShareText, poemShareText, poemShareUrl, verseShareText, verseShareUrl } from "../poem/share.ts"
 import { shareTextBlock } from "../share/dailyShare.ts"
 import { openShareCard } from "../share/ShareDialog.tsx"
 import { useSettings } from "../store/settingsStore.ts"
@@ -318,13 +318,21 @@ export function PoemView({ id, bayt, read = false }: { id: string; bayt?: number
         copyWholePoem()
         return
       }
+      if (mode === "link") {
+        const text = verseShareText({ sadr, ajuz, poet: poet.name, url: verseShareUrl(shareOrigin(), id, b.position) })
+        void shareTextBlock(text).then((outcome) => {
+          if (outcome === "copied") toast("نُسخ رابط البيت", "ok")
+          else if (outcome === "failed") toast("تعذّرت المشاركة", "danger")
+        })
+        return
+      }
       const text =
         mode === "bayt-poet"
           ? formatBaytWithPoet(sadr, ajuz, poet.name, headingOf(poem).isMatla ? null : poem.title)
           : formatBayt(sadr, ajuz)
       void writeClipboard(text).then((ok) => toast(ok ? "نُسخ البيت" : "تعذّر النسخ", ok ? "ok" : "danger"))
     },
-    [poem, poet, settings.tashkeel, copyWholePoem],
+    [poem, poet, settings.tashkeel, copyWholePoem, id],
   )
 
   /* المختارات live in `qarid:v1:favorites`, not in this component: a ♥ that

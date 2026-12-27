@@ -689,7 +689,9 @@ export function navDepth(): number {
  * is already looking at. An explicit hash on the URL wins — it is the more
  * specific instruction of the two.
  */
-const SHARE_PATH = /^\/p\/([^/]+)\/?$/
+const SHARE_PATH = /^\/p\/([^/]+)(?:\/([1-9]\d{0,5}))?\/?$/
+/** `/diwan/<code>` — a ديوان's shareable address (server/poemShare.ts). */
+const DIWAN_PATH = /^\/diwan\/([^/]+)\/?$/
 /** `/d`, `/d/today`, `/d/<YYYY-MM-DD>` — بيت اليوم's shareable address (server/daily.ts). */
 const DAY_PATH = /^\/d(?:\/(today|\d{4}-\d{2}-\d{2}))?\/?$/
 
@@ -700,7 +702,10 @@ const DAY_PATH = /^\/d(?:\/(today|\d{4}-\d{2}-\d{2}))?\/?$/
 export function sharePathToHash(pathname: string, hash: string): string | null {
   if (hash) return null
   const m = SHARE_PATH.exec(pathname)
-  if (m) return `/#/poem/${m[1]}`
+  // `/p/<id>/<n>` is a link to ONE بيت: the قصيدة opens scrolled to it.
+  if (m) return m[2] ? `/#/poem/${m[1]}?bayt=${m[2]}` : `/#/poem/${m[1]}`
+  const w = DIWAN_PATH.exec(pathname)
+  if (w) return `/#/diwan/${w[1]}`
   const d = DAY_PATH.exec(pathname)
   if (d) return d[1] && d[1] !== "today" ? `/#/day/${d[1]}` : "/#/day"
   return null
