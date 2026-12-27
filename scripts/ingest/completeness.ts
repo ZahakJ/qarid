@@ -25,7 +25,7 @@ import { DatabaseSync } from "node:sqlite"
 
 import { cleanText, fnv1a32, normalizeArabic } from "../../shared/arabic.ts"
 import { readRecords } from "./readers.ts"
-import { dedupCandidateOf, pickDedupWinner, transformPoem, type DedupCandidate } from "./transform.ts"
+import { dedupCandidateOf, pickDedupWinner, stripMeterLabel, transformPoem, type DedupCandidate } from "./transform.ts"
 
 interface Row {
   at: number
@@ -62,7 +62,8 @@ export async function audit(dbPath: string, sources: readonly string[]) {
         continue
       }
       const hemis: number[] = []
-      for (const v of raw.verses) {
+      // the same verses the ingest reads: a metre label is not a شطر
+      for (const v of stripMeterLabel(raw).verses) {
         const c = cleanText(v)
         if (c === "") {
           if (v.trim() !== "") cleanedAway++
